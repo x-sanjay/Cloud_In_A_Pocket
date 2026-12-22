@@ -143,25 +143,25 @@ Phase 1 stored files on the instance's local EBS disk (`C:\FileCloud\data`). Pha
 - Started the stopped instance, copied the new public IP (it changes after every start), and logged in to the admin portal.
 - Checked the license status before changing anything.
 
-![License info](screenshots/phase-2/Licence_info.png)
+![License info](screenshots/Licence_info.png)
 
 ### 2. Create the S3 bucket
 - S3 → **Create bucket**, region **`ap-south-2`** (same as the instance), **Block all public access** left on.
 - My first bucket name contained a dot (`cloud.pocket`). FileCloud rejected it (see the errors table), so I created a new bucket with a hyphens-only name and used that one.
 
-![Bucket details](screenshots/phase-2/Bucket_details.png)
+![Bucket details](screenshots/Bucket_details.png)
 
 ### 3. Create a least-privilege IAM policy
 - IAM → **Policies → Create policy → JSON**, using [`s3-iam-policy.json`](s3-iam-policy.json) with `YOUR-BUCKET` replaced by the real bucket name in both lines.
 - The policy only allows list, read, write and delete on that one bucket. It cannot create buckets.
 
-![IAM policy details](screenshots/phase-2/Policy_Details.png)
+![IAM policy details](screenshots/Policy_Details.png)
 
 ### 4. Create the IAM user and access key
 - IAM → **Users → Create user** (`filecloud-user`) with the policy attached directly.
 - Created an access key for **Application running outside AWS**, and stored it privately (never in this repo).
 
-![IAM user details](screenshots/phase-2/IAM_User_Details.png)
+![IAM user details](screenshots/IAM_User_Details.png)
 
 ### 5. Enable S3 in FileCloud (server files)
 The S3 option does not appear in the admin portal until it is enabled on the server. Connected by RDP and:
@@ -169,28 +169,28 @@ The S3 option does not appear in the admin portal until it is enabled on the ser
 2. Renamed `amazons3storageconfig-sample.php` to `amazons3storageconfig.php` (nothing to edit inside it).
 3. Restarted the Apache service.
 
-![Changing local storage to S3](screenshots/phase-2/Change_local_to_S3.png)
+![Changing local storage to S3](screenshots/Change_local_to_S3.png)
 
 ### 6. Configure S3 in the admin portal
 - Admin portal → **Settings → Storage → Managed Storage**.
 - Entered the **S3 key**, **S3 secret**, **S3 bucket name** and **S3 region** (`ap-south-2`), and left **Use IAM role** off because the server uses access keys, not an instance role.
 - Saved. FileCloud hides saved key values as asterisks.
 
-![FileCloud storage settings](screenshots/phase-2/FileCloud_Storage_Details.png)
+![FileCloud storage settings](screenshots/FileCloud_Storage_Details.png)
 
 ### 7. Test: upload through FileCloud
 - Logged in as a normal user at `http://<public-ip>/` and uploaded a test file under **My Files**.
 
-![Upload in FileCloud](screenshots/phase-2/Upload_in_Filecloud.png)
+![Upload in FileCloud](screenshots/Upload_in_Filecloud.png)
 
 - Opened the bucket in the S3 console and confirmed the data appeared there. FileCloud stores objects under generated names, not the original file names.
 
-![Test file in the bucket](screenshots/phase-2/TestFile_in_Bucket.png)
+![Test file in the bucket](screenshots/TestFile_in_Bucket.png)
 
 ### 8. Test: delete behavior
 - Deleting a file in FileCloud first moves it to the **Recycle Bin**. The object is removed from the bucket when the file is deleted from the Recycle Bin.
 
-![Delete from recycle bin](screenshots/phase-2/Deletes_when_recyclebin.png)
+![Delete from recycle bin](screenshots/Deletes_when_recyclebin.png)
 
 ### Result
 Files uploaded in FileCloud (web or mobile app) are stored in the S3 bucket, and the access key can only touch that one bucket.
