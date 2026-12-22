@@ -5,8 +5,15 @@
 .env
 credentials
 *.csv
+
+# Credential notes saved while working (passwords, access keys)
 *accessKeys*
+*access_key*
+*Access_Key*
 *rootkey*
+*Password*
+*password*
+*.txt
 
 # Windows / editor noise
 Thumbs.db
