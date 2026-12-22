@@ -1,9 +1,9 @@
 # Cloud in a Pocket
 
-A personal cloud file-storage server built on **AWS EC2** using the **FileCloud** Marketplace AMI (Windows Server 2022), reachable from a browser and the FileCloud mobile app.
+A personal cloud file-storage server built on **AWS EC2** using the **FileCloud** Marketplace AMI (Windows Server 2022), with files stored in **Amazon S3**, reachable from a browser and the FileCloud mobile app.
 
-> **Status:** Phase 1 is complete (server running, license installed, **local EBS storage**, user upload working).
-> **Phase 2 (final step, planned):** move file storage to **Amazon S3**. S3 was deliberately left until the end, after the server itself was stable.
+> **Status:** Phase 1 (server, license, local storage) and Phase 2 (**Amazon S3 as the storage backend**) are both complete.
+> S3 was deliberately left until the end, after the server itself was stable.
 
 **Author:** Sanjay
 
@@ -14,10 +14,10 @@ A personal cloud file-storage server built on **AWS EC2** using the **FileCloud*
 1. [Architecture](#architecture)
 2. [Tech stack](#tech-stack)
 3. [Project phases](#project-phases)
-4. [What I did, step by step](#what-i-did-step-by-step)
-5. [Errors and fixes](#errors-and-fixes)
-6. [Commands used](#commands-used)
-7. [Phase 2: S3 storage (planned)](#phase-2-s3-storage-planned)
+4. [Phase 1: what I did, step by step](#phase-1-what-i-did-step-by-step)
+5. [Phase 2: moving storage to Amazon S3](#phase-2-moving-storage-to-amazon-s3)
+6. [Errors and fixes](#errors-and-fixes)
+7. [Commands used](#commands-used)
 8. [Cost and stop/start notes](#cost-and-stopstart-notes)
 9. [Security notes](#security-notes)
 10. [Lessons learned](#lessons-learned)
@@ -35,14 +35,15 @@ A personal cloud file-storage server built on **AWS EC2** using the **FileCloud*
  +---------------------------------------+
  |  AWS EC2  (Windows Server 2022)       |
  |  FileCloud EFSS (Apache + MongoDB)    |
- |                                       |
- |  Phase 1: local EBS  C:\FileCloud\data|
- |  Phase 2: Amazon S3 bucket (planned)  |
- +---------------------------------------+
-       ^
-       |  RDP 3389 (admin only, My IP)
-     Admin (me)
+ +--------------------+------------------+
+                      |  S3 key + secret (IAM user, one-bucket policy)
+                      v
+          Amazon S3 bucket (ap-south-2)
+
+ Admin (me) --- RDP 3389 (My IP only) ---> EC2 server
 ```
+
+Phase 1 stored files on the instance's local EBS disk (`C:\FileCloud\data`). Phase 2 moved storage to S3.
 
 ## Tech stack
 
@@ -51,7 +52,8 @@ A personal cloud file-storage server built on **AWS EC2** using the **FileCloud*
 | Cloud | AWS (region `ap-south-2`, Hyderabad) |
 | Compute | EC2, instance type `m7i-flex.large` (after `t3.micro` failed) |
 | Application | FileCloud EFSS, Windows Server 2022 Marketplace AMI |
-| Storage | Phase 1: local EBS disk. Phase 2: Amazon S3 |
+| Storage | Phase 1: local EBS disk. Phase 2: Amazon S3 (current) |
+| Access control | IAM user with a policy limited to one bucket |
 | Access | Web portal, FileCloud mobile app, RDP for administration |
 
 ## Project phases
@@ -59,11 +61,11 @@ A personal cloud file-storage server built on **AWS EC2** using the **FileCloud*
 | Phase | Goal | Status |
 |---|---|---|
 | 1 | Launch EC2 + FileCloud, fix access, install license, set local storage, create user, upload files | Done |
-| 2 | Move storage to Amazon S3 (bucket + IAM user/policy + FileCloud S3 settings) | Planned (final step) |
+| 2 | Move storage to Amazon S3 (bucket, IAM policy and user, enable S3 in FileCloud, test upload and delete) | Done |
 
 ---
 
-## What I did, step by step
+## Phase 1: what I did, step by step
 
 ### 1. Initial configuration
 - Opened the EC2 console and searched the AWS Marketplace for `FileCloud`.
@@ -128,6 +130,73 @@ A personal cloud file-storage server built on **AWS EC2** using the **FileCloud*
 
 ---
 
+## Phase 2: moving storage to Amazon S3
+
+**Goal:** store user files in an S3 bucket instead of the instance's local disk, using a least-privilege IAM user.
+
+**Rules from FileCloud's documentation that shaped the plan:**
+- Switch the storage type to S3 only on a new installation. Files already saved locally are not moved automatically.
+- Do not add, edit or delete files in the bucket with S3 tools. Manage them only through FileCloud.
+- The server clock must be accurate (AWS rejects requests with a wrong time).
+
+### 1. Start the server and check the license
+- Started the stopped instance, copied the new public IP (it changes after every start), and logged in to the admin portal.
+- Checked the license status before changing anything.
+
+![License info](screenshots/phase-2/Licence_info.png)
+
+### 2. Create the S3 bucket
+- S3 → **Create bucket**, region **`ap-south-2`** (same as the instance), **Block all public access** left on.
+- My first bucket name contained a dot (`cloud.pocket`). FileCloud rejected it (see the errors table), so I created a new bucket with a hyphens-only name and used that one.
+
+![Bucket details](screenshots/phase-2/Bucket_details.png)
+
+### 3. Create a least-privilege IAM policy
+- IAM → **Policies → Create policy → JSON**, using [`s3-iam-policy.json`](s3-iam-policy.json) with `YOUR-BUCKET` replaced by the real bucket name in both lines.
+- The policy only allows list, read, write and delete on that one bucket. It cannot create buckets.
+
+![IAM policy details](screenshots/phase-2/Policy_Details.png)
+
+### 4. Create the IAM user and access key
+- IAM → **Users → Create user** (`filecloud-user`) with the policy attached directly.
+- Created an access key for **Application running outside AWS**, and stored it privately (never in this repo).
+
+![IAM user details](screenshots/phase-2/IAM_User_Details.png)
+
+### 5. Enable S3 in FileCloud (server files)
+The S3 option does not appear in the admin portal until it is enabled on the server. Connected by RDP and:
+1. Edited `C:\xampp\htdocs\config\cloudconfig.php` and changed the storage implementation from `"local"` to `"amazons3"`.
+2. Renamed `amazons3storageconfig-sample.php` to `amazons3storageconfig.php` (nothing to edit inside it).
+3. Restarted the Apache service.
+
+![Changing local storage to S3](screenshots/phase-2/Change_local_to_S3.png)
+
+### 6. Configure S3 in the admin portal
+- Admin portal → **Settings → Storage → Managed Storage**.
+- Entered the **S3 key**, **S3 secret**, **S3 bucket name** and **S3 region** (`ap-south-2`), and left **Use IAM role** off because the server uses access keys, not an instance role.
+- Saved. FileCloud hides saved key values as asterisks.
+
+![FileCloud storage settings](screenshots/phase-2/FileCloud_Storage_Details.png)
+
+### 7. Test: upload through FileCloud
+- Logged in as a normal user at `http://<public-ip>/` and uploaded a test file under **My Files**.
+
+![Upload in FileCloud](screenshots/phase-2/Upload_in_Filecloud.png)
+
+- Opened the bucket in the S3 console and confirmed the data appeared there. FileCloud stores objects under generated names, not the original file names.
+
+![Test file in the bucket](screenshots/phase-2/TestFile_in_Bucket.png)
+
+### 8. Test: delete behavior
+- Deleting a file in FileCloud first moves it to the **Recycle Bin**. The object is removed from the bucket when the file is deleted from the Recycle Bin.
+
+![Delete from recycle bin](screenshots/phase-2/Deletes_when_recyclebin.png)
+
+### Result
+Files uploaded in FileCloud (web or mobile app) are stored in the S3 bucket, and the access key can only touch that one bucket.
+
+---
+
 ## Errors and fixes
 
 | # | Error / symptom | Cause | Fix |
@@ -142,6 +211,11 @@ A personal cloud file-storage server built on **AWS EC2** using the **FileCloud*
 | 8 | License URL returned `Not authenticated` XML | Not logged in to the admin portal in that session | Logged in first, then installed the license from the dashboard |
 | 9 | Wrong IP in FileCloud emails | Service URL / IP not updated | Set the correct URL under Customization → URL |
 | 10 | Admin page unreachable after a stop/start | Public IP and public DNS change on restart | Copy the new IP/DNS from the EC2 console (or use an Elastic IP) |
+| 11 | S3 option missing in the admin portal | S3 must be enabled in the server's config files first | Edited `cloudconfig.php` to `amazons3`, renamed the sample S3 config file, restarted Apache |
+| 12 | RDP "Your credentials did not work" | Username was prefixed with my PC's name, and the pasted password was not clean | Used `.\Administrator` and copied the decrypted password with the copy icon |
+| 13 | `xampp-control.exe` not found | Apache runs as a Windows service here | Restarted it from Services (`services.msc`) or with `net stop` / `net start` |
+| 14 | Uploads failed with the S3 bucket name left empty | FileCloud tried to auto-generate a bucket, which the one-bucket IAM policy does not allow (most likely cause) | Entered the existing bucket name in the S3 settings |
+| 15 | `Invalid name: Bucket name cannot contain . (dot)` | Bucket `cloud.pocket` had a dot, and S3 buckets cannot be renamed | Created a new hyphens-only bucket, updated both lines of the IAM policy and the FileCloud setting |
 
 ---
 
@@ -157,10 +231,28 @@ set PATH=%PATH%;C:\xampp\php
 php resetadminpw.php -p "<NEW_PASSWORD>"
 ```
 
-Create the local storage folder:
+Create the local storage folder (Phase 1):
 
 ```bat
 mkdir C:\FileCloud\data
+```
+
+Enable S3 storage (Phase 2):
+
+```bat
+cd C:\xampp\htdocs\config
+notepad cloudconfig.php
+:: change:  define("TONIDOCLOUD_STORAGE_IMPLEMENTATION", "local");
+:: to:      define("TONIDOCLOUD_STORAGE_IMPLEMENTATION", "amazons3");
+ren amazons3storageconfig-sample.php amazons3storageconfig.php
+```
+
+Restart Apache when there is no XAMPP control panel:
+
+```bat
+sc query state= all | findstr /i apache
+net stop <ServiceName>
+net start <ServiceName>
 ```
 
 Test whether a port is reachable from a Windows PC (PowerShell):
@@ -179,23 +271,10 @@ User portal  : http://<public-ip>/
 
 ---
 
-## Phase 2: S3 storage (planned)
-
-Not done yet. This is the final step, after Phase 1 is stable.
-
-1. **Create a bucket** in the same region as the instance (`ap-south-2`) with *Block all public access* on.
-2. **Create an IAM user** (for example `filecloud-user`) with the policy in [`s3-iam-policy.json`](s3-iam-policy.json), replacing `YOUR-BUCKET`.
-3. **Create an access key** for that user. Keep it secret and never commit it to GitHub.
-4. In FileCloud: **Settings → Storage → Amazon S3**, enter bucket name, region and keys, then save.
-5. Upload a test file and confirm it appears in the bucket.
-6. Note: files already uploaded to local storage do not move automatically, so switch to S3 before adding real data.
-
-
----
-
 ## Cost and stop/start notes
 
 - **Stop** the instance when idle (never **Terminate**, which deletes everything). Compute and the hourly software fee stop; the EBS disk is still billed.
+- S3 charges for the data stored and the requests made. For a small test it is very low, but it keeps billing while data stays in the bucket.
 - After every start, the **public IP and public DNS change**. An Elastic IP keeps them fixed but public IPv4 addresses are charged, so check pricing first.
 - The trial license keeps counting down while the instance is stopped.
 - Set a **billing alarm** before leaving anything running.
@@ -211,9 +290,11 @@ Security group rules:
 | RDP | 3389 | **My IP only** | Admin access |
 
 - RDP gives full control of the server, so it is restricted to my IP and removed when not needed.
-- Never commit the `.pem` key, the Windows Administrator password, the FileCloud admin password or any AWS keys. See [`.gitignore`](.gitignore).
-- Before uploading screenshots, hide email addresses, license keys, access keys and passwords. On this AMI the instance ID is the *default* admin password, so it is only safe to share because the admin password was changed and the instance is stopped. The public IP changes on every restart.
-- Next hardening step: add a domain name and an HTTPS certificate (for example Let's Encrypt).
+- The S3 bucket is private (Block all public access on). The IAM user can only list, read, write and delete in that one bucket, so a leaked key could not touch anything else in the account.
+- Never commit the `.pem` key, the Windows Administrator password, the FileCloud admin password, access key files or any AWS keys. See [`.gitignore`](.gitignore). Local notes where I saved keys and passwords stay out of the repo.
+- Before uploading screenshots, hide email addresses, license keys, access keys, account IDs and passwords. On this AMI the instance ID is the *default* admin password, so it is only safe to share because the admin password was changed and the instance is stopped. The public IP changes on every restart.
+- If an access key is ever exposed, delete it in IAM and create a new one.
+- Next hardening step: add a domain name and an HTTPS certificate (for example Let's Encrypt), and consider an IAM role on the instance instead of access keys.
 
 ## Lessons learned
 
@@ -222,6 +303,10 @@ Security group rules:
 - Windows Server needs more than 1 GB RAM to finish first-boot setup.
 - Stopping and starting changes the public IP and DNS.
 - Repeated failed admin logins lock the account; resetting with the script clears it.
+- Enabling S3 in FileCloud takes a server-side config change before the admin portal shows the S3 settings.
+- Name S3 buckets with lowercase letters, numbers and hyphens only. A dot caused a validation error, and a bucket cannot be renamed.
+- The bucket name in the IAM policy, the S3 console and FileCloud must match exactly, and the FileCloud bucket name field should be filled in, because a least-privilege policy cannot create buckets.
+- Manage the files in the bucket only through FileCloud, never with S3 tools.
 
 ## Repository structure
 
@@ -238,6 +323,17 @@ cloud-in-a-pocket/
     ├── 05-new-instance-details.png
     ├── 06-filecloud-password-error.png
     ├── 07-security-group-rules.png
-    └── 08-remote-desktop-commands.png
+    ├── 08-remote-desktop-commands.png
+    └── phase-2/
+        ├── Licence_info.png
+        ├── Bucket_details.png
+        ├── Policy_Details.png
+        ├── IAM_User_Details.png
+        ├── Change_local_to_S3.png
+        ├── FileCloud_Storage_Details.png
+        ├── Upload_in_Filecloud.png
+        ├── TestFile_in_Bucket.png
+        └── Deletes_when_recyclebin.png
 ```
+
 Built by Sanjay
